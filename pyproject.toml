@@ -25,6 +25,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
+    "coverage>=7.8,<8",
     "pytest>=8.3,<10",
     "ruff>=0.11,<1",
 ]
@@ -37,6 +38,12 @@ namespaces = false
 testpaths = ["tests"]
 addopts = "--strict-markers"
 markers = ["integration: requires the provisioned DataFlow PostgreSQL database"]
+
+[tool.coverage.run]
+source = ["dataflow", "dashboard"]
+
+[tool.coverage.report]
+precision = 2
 
 [tool.ruff]
 target-version = "py312"
