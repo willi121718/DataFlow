@@ -9,6 +9,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
 from dataflow.database import Base, check_database, create_database_engine
+from dataflow.etl.models import ETLExecution
 from dataflow.ingestion.models import Dataset
 
 
@@ -51,7 +52,7 @@ def test_engine_uses_the_synchronous_psycopg_dialect() -> None:
         engine.dispose()
 
 
-def test_alembic_has_a_script_template_and_one_ingestion_head() -> None:
+def test_alembic_has_a_script_template_and_one_project_head() -> None:
     root = Path(__file__).resolve().parents[2]
     config = Config(root / "alembic.ini")
     scripts = ScriptDirectory.from_config(config)
@@ -60,9 +61,13 @@ def test_alembic_has_a_script_template_and_one_ingestion_head() -> None:
     assert (Path(scripts.dir) / "env.py").is_file()
     assert (Path(scripts.dir) / "script.py.mako").is_file()
     assert config.get_main_option("sqlalchemy.url") is None
-    assert scripts.get_heads() == ["wp02_0001"]
+    assert scripts.get_heads() == ["wp03_0001"]
+    assert scripts.get_revision("wp03_0001").down_revision == "wp02_0001"
     assert Dataset.metadata is Base.metadata
+    assert ETLExecution.metadata is Base.metadata
     assert set(Base.metadata.tables) == {
+        "etl_executions",
+        "etl_sales_outcomes",
         "ingestion_datasets",
         "ingestion_runs",
         "ingestion_validated_records",

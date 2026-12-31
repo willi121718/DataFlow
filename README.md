@@ -1,6 +1,6 @@
 # DataFlow
 
-DataFlow adalah Automated Data Processing Platform. WP-02 menambahkan ingestion data penjualan ke aplikasi FastAPI untuk target v1.0.0. Latihan Mini ETL tersedia di [learning/mini_etl](learning/mini_etl/README.md).
+DataFlow adalah Automated Data Processing Platform. WP-03 mengolah record penjualan WP-02 yang telah divalidasi menjadi data kanonis dengan laporan kualitas dan riwayat eksekusi. Latihan Mini ETL tersedia di [learning/mini_etl](learning/mini_etl/README.md).
 
 ## Stack dan struktur
 
@@ -16,9 +16,11 @@ DataFlow adalah Automated Data Processing Platform. WP-02 menambahkan ingestion 
 | `dataflow/config.py` | Validasi settings dari environment |
 | `dataflow/database.py` | Engine, probe database, dan metadata SQLAlchemy |
 | `dataflow/ingestion/` | Parser sumber, validasi record, persistence, dan endpoint ingestion |
+| `dataflow/etl/` | Extraction, transformation, quality, persistence, eksekusi, dan endpoint ETL |
 | `alembic.ini`, `migrations/` | Konfigurasi dan template migrasi Alembic |
 | `tests/unit/`, `tests/integration/` | Tes lokal dan tes PostgreSQL aktual |
 | `samples/wp02/` | Dataset sintetis CSV, XLSX, dan JSON |
+| `samples/wp03/sales.csv` | Dataset sintetis untuk demo kualitas ETL |
 
 ## Setup lokal
 
@@ -46,7 +48,7 @@ Variabel lingkungan proses didahulukan dari `.env`. Salin template bila diperluk
 
 Gunakan database lokal `dataflow_dev` dan role login `dataflow_app` sebagai pemilik tanpa atribut admin. Provisioning baru memerlukan persetujuan Project Owner. Batasi akses publik pada database baru. Gunakan passfile libpq lokal yang dilindungi akses pengguna di `%APPDATA%\postgresql\pgpass.conf`, dan atur `DATABASE_URL` seperti template tanpa password di URL.
 
-Setelah database tersedia, aktifkan `DATABASE_URL` di `.env`, lalu terapkan revisi `wp02_0001` ke database development DataFlow. Revisi ini membuat tabel dataset, ingestion run, record valid, dan record ditolak.
+Setelah database tersedia, aktifkan `DATABASE_URL` di `.env`, lalu terapkan migrasi ke database development DataFlow. Revisi `wp02_0001` membuat tabel ingestion. Revisi `wp03_0001` menambahkan tabel `etl_executions` dan `etl_sales_outcomes`.
 
 ```powershell
 .\.venv\Scripts\python.exe -m alembic heads
@@ -126,6 +128,51 @@ Invoke-RestMethod "$base/$($run.id)/errors?limit=25"
 
 POST sukses mengembalikan `201`. Permintaan atau dataset yang keliru mengembalikan `400`, `404`, `415`, atau `422` sesuai kegagalan, batas ukuran atau jumlah mengembalikan `413`, dan kegagalan sumber HTTP mengembalikan `502` atau `504`. Kegagalan persistence mengembalikan `500` jika riwayat gagal berhasil dicatat. Error sebelum run dibuat memakai envelope HTTP umum. Daftar run, record, dan error memakai `offset` dan `limit`, dengan maksimum `100` item per halaman. [OpenAPI lokal](http://127.0.0.1:8000/docs)
 
+## ETL dan data quality
+
+ETL membaca record valid dari satu ingestion run berstatus `completed` menurut nomor record sumber. Transformation memakai normalisasi string WP-02 dan mempertahankan identifier, termasuk leading zero. Untuk setiap `transaction_id`, record pertama menjadi canonical. Pengulangan product, quantity, dan price yang sama dengan canonical menjadi `duplicate`. Payload berbeda untuk ID yang sama menjadi `conflict`, termasuk jika payload conflict itu berulang. First-valid-wins berlaku khusus pada DataFlow v1.0.0. Pemilihan canonical mengikuti kebutuhan setiap sistem data. Setiap run dinilai sendiri.
+
+`etl_sales_outcomes` menyimpan satu klasifikasi per record sumber. FK menyambungkan outcome ke execution dan pasangan ingestion ID serta nomor record WP-02. Duplicate dan conflict juga menunjuk nomor canonical dalam execution yang sama. Endpoint record membaca field transaksi dari sumber tervalidasi dan menambahkan `total_amount` dari outcome canonical. Laporan kualitas tersimpan bersama execution.
+
+`total_amount = quantity × price` memakai `Decimal`. Nilai maksimum per record adalah `21474836469978525163.53`. PostgreSQL memeriksa rentang dan skala jumlah tanpa pembulatan. Presisi perhitungan 40 digit mencukupi untuk menjumlahkan batas per record hingga jumlah record maksimum yang dapat direpresentasikan oleh ingestion. Nilai uang dikirim sebagai string desimal.
+
+| Metrik | Perhitungan |
+| --- | --- |
+| Input validated, processed, duplicates, conflicts | Input tervalidasi sama dengan jumlah tiga klasifikasi. |
+| Ingestion rejected dan ingestion total | Rejected WP-02 dihitung terpisah. Total ingestion sama dengan input tervalidasi ditambah rejected. |
+| Total quantity dan total revenue | Penjumlahan quantity dan total amount dari record canonical. |
+| Unique products dan rentang harga | Produk unik serta harga minimum dan maksimum pada record canonical. |
+| Acceptance, duplicate, dan conflict rate | Masing-masing jumlah klasifikasi dibagi input tervalidasi, dikali 100. Persentase ditampilkan dengan dua digit desimal dan pembulatan half-up. |
+
+Ingestion selesai dengan nol record valid menghasilkan execution sukses dengan outcome kosong, total nol, harga minimum/maksimum `null`, dan semua rate `0.00`. Ingestion gagal dan ingestion yang belum selesai ditolak.
+
+Eksekusi sinkron mengambil transaction-level advisory lock per ingestion ID dan versi aturan `sales-v1.0.0`. Partial unique index membatasi satu execution selesai per pasangan itu. Savepoint membatalkan outcome apabila persistence gagal, lalu transaksi luar menyimpan history gagal jika database tersedia. Percobaan berikutnya setelah gagal memakai ID baru. [Dokumentasi advisory lock PostgreSQL](https://www.postgresql.org/docs/current/functions-admin.html#FUNCTIONS-ADVISORY-LOCKS)
+
+| Operasi | Hasil |
+| --- | --- |
+| `POST /api/v1/etl/runs` | `201` untuk hasil baru dan `200` dengan ID yang sama untuk hasil sukses yang sudah ada. |
+| Ingestion hilang atau belum selesai | `404 ingestion_not_found` atau `409 ingestion_not_completed`. |
+| Eksekusi bersamaan | `409 etl_in_progress`. |
+| Processing atau persistence gagal | `500 etl_processing_failed` dengan `Location` yang menunjuk riwayat gagal. |
+| `GET /api/v1/etl/runs` dan `GET /api/v1/etl/runs/{run_id}` | Daftar execution atau detail satu execution. |
+| `GET /api/v1/etl/runs/{run_id}/records` dan `/issues` | Record canonical atau klasifikasi duplicate/conflict. |
+| `GET /api/v1/etl/runs/{run_id}/quality` | Laporan hasil sukses, atau `409 quality_unavailable` jika laporan belum tersedia. |
+
+Daftar execution, records, dan issues memakai `offset` dan `limit` dengan maksimum 100 item. Contoh berikut memakai [dataset sintetis WP-03](samples/wp03/sales.csv).
+
+```powershell
+$ingestion = curl.exe -sS -F "file=@samples/wp03/sales.csv" "http://127.0.0.1:8000/api/v1/ingestions/csv" | ConvertFrom-Json
+$base = 'http://127.0.0.1:8000/api/v1/etl/runs'
+$result = Invoke-RestMethod -Uri $base -Method Post -ContentType 'application/json' -Body (@{ingestion_id = $ingestion.id} | ConvertTo-Json -Compress)
+Invoke-RestMethod ($base + '?limit=25')
+Invoke-RestMethod "$base/$($result.id)"
+Invoke-RestMethod "$base/$($result.id)/records?limit=25"
+Invoke-RestMethod "$base/$($result.id)/issues?limit=25"
+Invoke-RestMethod "$base/$($result.id)/quality"
+```
+
+Contoh menghasilkan 7 record ingestion, dengan 6 valid dan 1 ditolak. ETL menghasilkan 3 processed, 1 duplicate, dan 2 conflict. Total quantity `6`, revenue `37.40`, dan produk unik `2`. Acceptance rate `50.00%`, duplicate rate `16.67%`, dan conflict rate `33.33%`.
+
 ## Tes dan lint
 
 ```powershell
@@ -136,4 +183,4 @@ POST sukses mengembalikan `201`. Permintaan atau dataset yang keliru mengembalik
 .\.venv\Scripts\python.exe -m ruff format --check .
 ```
 
-Tes unit memakai fixture lokal atau transport HTTPX mock. Tes integrasi memakai PostgreSQL lokal dengan passfile, termasuk rollback persistence dan migrasi dua arah di schema terisolasi. Ruff memeriksa aplikasi. Suite `unittest` memeriksa Mini ETL secara terpisah.
+Tes unit memakai fixture lokal atau transport HTTPX mock. Tes integrasi memakai PostgreSQL lokal dengan passfile dan schema terisolasi untuk migration dua arah, rollback hasil, retry, dan dua sesi ETL yang bersaing. Ruff memeriksa aplikasi. Suite `unittest` memeriksa Mini ETL secara terpisah.

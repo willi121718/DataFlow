@@ -4,9 +4,9 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from dataflow.config import Settings
 from dataflow.database import create_database_engine
-from dataflow.ingestion.models import Dataset
+from dataflow.etl.models import ETLExecution
 
-target_metadata = Dataset.metadata
+target_metadata = ETLExecution.metadata
 
 
 def run_migrations_offline() -> None:

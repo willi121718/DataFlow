@@ -5,16 +5,12 @@ from uuid import uuid4
 import httpx
 import pytest
 from alembic import command
-from alembic.config import Config
 from alembic.migration import MigrationContext
 from sqlalchemy import event, func, inspect, select, text
-from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy.schema import CreateSchema
 
 from dataflow.config import Settings
-from dataflow.database import Base, create_database_engine
 from dataflow.ingestion.models import RejectedRecord, ValidatedRecord
 from dataflow.ingestion.rest import fetch_api
 from dataflow.ingestion.service import start_run
@@ -27,51 +23,22 @@ BASE = "/api/v1/ingestions"
 
 
 @pytest.fixture
-def isolated_schema():
-    settings = Settings()
-    if settings.database_url is None:
-        pytest.skip("Requires the approved local DataFlow PostgreSQL DATABASE_URL.")
-
-    url = make_url(settings.database_url.get_secret_value())
-    assert (url.host, url.port, url.database, url.username) == (
-        "127.0.0.1",
-        5432,
-        "dataflow_dev",
-        "dataflow_app",
-    )
-    engine = create_database_engine(settings.database_url)
-    schema = f"wp02_test_{uuid4().hex}"
-    try:
-        with engine.connect() as connection:
-            transaction = connection.begin()
-            try:
-                connection.execute(CreateSchema(schema))
-                connection.execute(text(f'SET LOCAL search_path TO "{schema}"'))
-                assert connection.scalar(text("SELECT current_schema()")) == schema
-                config = Config(ROOT / "alembic.ini")
-                config.attributes["connection"] = connection
-                yield connection, config, schema
-            finally:
-                transaction.rollback()
-            assert not inspect(connection).has_schema(schema)
-    finally:
-        engine.dispose()
-
-
-@pytest.fixture
 def sessions(isolated_schema):
     connection, config, _ = isolated_schema
-    command.upgrade(config, "head")
+    command.upgrade(config, "wp02_0001")
     return sessionmaker(connection, join_transaction_mode="create_savepoint")
 
 
 def test_migration_up_and_down_in_isolated_schema(isolated_schema) -> None:
     connection, config, schema = isolated_schema
     assert not inspect(connection).get_table_names(schema=schema)
-    command.upgrade(config, "head")
+    command.upgrade(config, "wp02_0001")
     assert set(inspect(connection).get_table_names(schema=schema)) == {
         "alembic_version",
-        *Base.metadata.tables,
+        "ingestion_datasets",
+        "ingestion_runs",
+        "ingestion_validated_records",
+        "ingestion_rejected_records",
     }
     assert MigrationContext.configure(connection).get_current_heads() == ("wp02_0001",)
     assert connection.scalar(text("SELECT current_schema()")) == schema

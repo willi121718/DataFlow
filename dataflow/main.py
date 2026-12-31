@@ -13,6 +13,9 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from .api import http_error_response, router, validation_error_response
 from .config import Settings
 from .database import create_database_engine
+from .etl.api import etl_error_response
+from .etl.api import router as etl_router
+from .etl.service import ETLProblem
 from .ingestion.api import router as ingestion_router
 
 logger = logging.getLogger(__name__)
@@ -46,7 +49,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_exception_handler(StarletteHTTPException, http_error_response)
     app.add_exception_handler(RequestValidationError, validation_error_response)
     app.add_exception_handler(SQLAlchemyError, database_error_response)
+    app.add_exception_handler(ETLProblem, etl_error_response)
     app.include_router(router)
     app.include_router(ingestion_router)
+    app.include_router(etl_router)
     logging.getLogger("httpx").setLevel(logging.WARNING)
     return app

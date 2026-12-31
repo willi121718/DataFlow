@@ -1,0 +1,8 @@
+transaction_id,product,quantity,price
+0007," Kopi   Bubuk ",2,12.50
+0007,Kopi Bubuk,2,12.500
+0007,Kopi Bubuk,3,12.50
+0007,Kopi Bubuk,3,12.50
+0010,Teh,3,4.10
+0011,Kopi Bubuk,1,0.10
+0012,Roti,1.5,2.25
