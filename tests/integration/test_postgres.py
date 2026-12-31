@@ -1,5 +1,7 @@
 import pytest
+from alembic.config import Config
 from alembic.migration import MigrationContext
+from alembic.script import ScriptDirectory
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import SQLAlchemyError
@@ -25,7 +27,8 @@ async def test_postgres_readiness_and_alembic_on_the_dedicated_database(api_clie
         with engine.connect() as connection:
             identity = connection.execute(text("SELECT current_database(), current_user")).one()
             assert tuple(identity) == ("dataflow_dev", "dataflow_app")
-            assert not MigrationContext.configure(connection).get_current_heads()
+            heads = ScriptDirectory.from_config(Config("alembic.ini")).get_heads()
+            assert set(MigrationContext.configure(connection).get_current_heads()) == set(heads)
     except SQLAlchemyError:
         pytest.fail(
             "Could not verify connectivity on the dedicated DataFlow database.", pytrace=False

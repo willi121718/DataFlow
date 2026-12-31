@@ -4,14 +4,23 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
+from fastapi.requests import Request
+from fastapi.responses import JSONResponse
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import sessionmaker
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .api import http_error_response, router, validation_error_response
 from .config import Settings
 from .database import create_database_engine
+from .ingestion.api import router as ingestion_router
 
 logger = logging.getLogger(__name__)
+
+
+async def database_error_response(request: Request, _error: SQLAlchemyError) -> JSONResponse:
+    logger.warning("A database operation failed")
+    return await http_error_response(request, StarletteHTTPException(status_code=503))
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -36,5 +45,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.database_sessions = None
     app.add_exception_handler(StarletteHTTPException, http_error_response)
     app.add_exception_handler(RequestValidationError, validation_error_response)
+    app.add_exception_handler(SQLAlchemyError, database_error_response)
     app.include_router(router)
+    app.include_router(ingestion_router)
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     return app

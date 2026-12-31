@@ -16,6 +16,13 @@ class Settings(BaseSettings):
     app_name: str = Field(default="DataFlow", min_length=1)
     app_version: str = Field(default="1.0.0", min_length=1)
     database_url: SecretStr | None = None
+    ingestion_max_upload_bytes: int = Field(default=10 * 1024 * 1024, gt=0)
+    ingestion_max_records: int = Field(default=10_000, gt=0)
+    ingestion_excel_max_expanded_bytes: int = Field(default=40 * 1024 * 1024, gt=0)
+    ingestion_max_response_bytes: int = Field(default=10 * 1024 * 1024, gt=0)
+    ingestion_api_timeout_seconds: float = Field(default=10, gt=0, allow_inf_nan=False)
+    ingestion_api_sources: dict[str, str] = Field(default_factory=dict, repr=False)
+    ingestion_allow_loopback_sources: bool = False
 
     @field_validator("database_url")
     @classmethod

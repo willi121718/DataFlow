@@ -1,0 +1,5 @@
+[
+  {"transaction_id": "0007", "product": "Kopi Bubuk", "quantity": 2, "price": 0.10},
+  {"transaction_id": "0007", "product": "Kopi Bubuk", "quantity": 2, "price": 0.10},
+  {"transaction_id": "0008", "product": "Teh Melati", "quantity": 1.5, "price": 1.25}
+]

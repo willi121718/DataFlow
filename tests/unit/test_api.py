@@ -24,7 +24,7 @@ async def test_app_exposes_openapi_and_swagger(settings: Settings, api_client) -
         assert response.status_code == 200
         spec = response.json()
         assert spec["info"] == {"title": "DataFlow Test", "version": "1.2.3"}
-        assert set(spec["paths"]) == {"/health/live", "/health/ready", "/api/v1/info"}
+        assert {"/health/live", "/health/ready", "/api/v1/info"} <= set(spec["paths"])
         assert set(spec["paths"]["/health/ready"]["get"]["responses"]) == {"200", "503"}
         assert "Swagger UI" in (await client.get("/docs")).text
 
