@@ -23,6 +23,12 @@ class Settings(BaseSettings):
     ingestion_api_timeout_seconds: float = Field(default=10, gt=0, allow_inf_nan=False)
     ingestion_api_sources: dict[str, str] = Field(default_factory=dict, repr=False)
     ingestion_allow_loopback_sources: bool = False
+    automation_scheduler_enabled: bool = False
+    automation_min_interval_seconds: int = Field(default=60, ge=1, le=31_536_000)
+    automation_scheduler_refresh_seconds: float = Field(default=5, gt=0, allow_inf_nan=False)
+    automation_max_attempts: int = Field(default=3, ge=1, le=10)
+    automation_retry_base_seconds: float = Field(default=1, ge=0, le=300, allow_inf_nan=False)
+    automation_retry_max_seconds: float = Field(default=30, ge=0, le=300, allow_inf_nan=False)
 
     @field_validator("database_url")
     @classmethod

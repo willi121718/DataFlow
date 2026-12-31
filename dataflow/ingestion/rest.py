@@ -1,6 +1,7 @@
 import asyncio
 import ipaddress
 import json
+import ssl
 from decimal import Decimal, InvalidOperation
 
 import httpx
@@ -11,6 +12,15 @@ from .records import FIELDS, DatasetError, SourceRecord, check_record_limit
 
 WIRE_SERVER = ipaddress.IPv4Address("168.63.129.16")
 SPECIAL_PURPOSE = ipaddress.IPv4Network("192.0.0.0/24")
+
+
+def retryable_connection(error: httpx.RequestError) -> bool:
+    cause: BaseException | None = error
+    while cause is not None:
+        if isinstance(cause, ssl.SSLCertVerificationError):
+            return False
+        cause = cause.__cause__
+    return isinstance(error, (httpx.ConnectError, httpx.ReadError, httpx.RemoteProtocolError))
 
 
 def allowed_source(settings: Settings, name: str) -> httpx.URL:
@@ -94,7 +104,10 @@ async def fetch_api(
             ):
                 if response.status_code != 200:
                     raise DatasetError(
-                        "upstream_http_error", "The source did not return HTTP 200.", 502
+                        "upstream_http_error",
+                        "The source did not return HTTP 200.",
+                        502,
+                        retryable=response.status_code in {408, 429, 500, 502, 503, 504},
                     )
                 if response.headers.get("Content-Encoding", "identity").lower() != "identity":
                     raise DatasetError(
@@ -117,7 +130,14 @@ async def fetch_api(
                         )
                     body.extend(chunk)
     except (TimeoutError, httpx.TimeoutException):
-        raise DatasetError("upstream_timeout", "The source did not respond in time.", 504) from None
-    except httpx.RequestError:
-        raise DatasetError("upstream_connection", "The source connection failed.", 502) from None
+        raise DatasetError(
+            "upstream_timeout", "The source did not respond in time.", 504, retryable=True
+        ) from None
+    except httpx.RequestError as error:
+        raise DatasetError(
+            "upstream_connection",
+            "The source connection failed.",
+            502,
+            retryable=retryable_connection(error),
+        ) from None
     return parse_json(bytes(body), settings.ingestion_max_records)

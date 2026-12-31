@@ -38,7 +38,7 @@ def seed(sessions):
 @pytest.fixture
 def sessions(isolated_schema):
     connection, config, _ = isolated_schema
-    command.upgrade(config, "head")
+    command.upgrade(config, "wp03_0001")
     return sessionmaker(connection, join_transaction_mode="create_savepoint")
 
 
@@ -53,7 +53,7 @@ def test_wp03_migration_round_trip_preserves_ingestion(isolated_schema) -> None:
     )
     prior = set(inspect(connection).get_table_names(schema=schema))
     assert connection.scalar(count_source) == 6
-    command.upgrade(config, "head")
+    command.upgrade(config, "wp03_0001")
     assert MigrationContext.configure(connection).get_current_heads() == ("wp03_0001",)
     assert set(inspect(connection).get_table_names(schema=schema)) - prior == {
         "etl_executions",

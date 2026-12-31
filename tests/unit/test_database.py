@@ -8,6 +8,7 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
+from dataflow.automation.models import Job
 from dataflow.database import Base, check_database, create_database_engine
 from dataflow.etl.models import ETLExecution
 from dataflow.ingestion.models import Dataset
@@ -61,10 +62,12 @@ def test_alembic_has_a_script_template_and_one_project_head() -> None:
     assert (Path(scripts.dir) / "env.py").is_file()
     assert (Path(scripts.dir) / "script.py.mako").is_file()
     assert config.get_main_option("sqlalchemy.url") is None
-    assert scripts.get_heads() == ["wp03_0001"]
+    assert scripts.get_heads() == ["wp04_0001"]
+    assert scripts.get_revision("wp04_0001").down_revision == "wp03_0001"
     assert scripts.get_revision("wp03_0001").down_revision == "wp02_0001"
     assert Dataset.metadata is Base.metadata
     assert ETLExecution.metadata is Base.metadata
+    assert Job.metadata is Base.metadata
     assert set(Base.metadata.tables) == {
         "etl_executions",
         "etl_sales_outcomes",
@@ -72,4 +75,7 @@ def test_alembic_has_a_script_template_and_one_project_head() -> None:
         "ingestion_runs",
         "ingestion_validated_records",
         "ingestion_rejected_records",
+        "automation_jobs",
+        "pipeline_executions",
+        "pipeline_attempts",
     }

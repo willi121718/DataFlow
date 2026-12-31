@@ -2,11 +2,11 @@ from alembic import context
 from sqlalchemy import Connection
 from sqlalchemy.exc import SQLAlchemyError
 
+from dataflow.automation.models import Job
 from dataflow.config import Settings
 from dataflow.database import create_database_engine
-from dataflow.etl.models import ETLExecution
 
-target_metadata = ETLExecution.metadata
+target_metadata = Job.metadata
 
 
 def run_migrations_offline() -> None:

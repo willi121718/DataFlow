@@ -10,7 +10,11 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import sessionmaker
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from .analytics.api import router as analytics_router
 from .api import http_error_response, router, validation_error_response
+from .automation.api import job_error_response
+from .automation.api import router as automation_router
+from .automation.schemas import JobProblem
 from .config import Settings
 from .database import create_database_engine
 from .etl.api import etl_error_response
@@ -50,8 +54,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_exception_handler(RequestValidationError, validation_error_response)
     app.add_exception_handler(SQLAlchemyError, database_error_response)
     app.add_exception_handler(ETLProblem, etl_error_response)
+    app.add_exception_handler(JobProblem, job_error_response)
     app.include_router(router)
     app.include_router(ingestion_router)
     app.include_router(etl_router)
+    app.include_router(automation_router)
+    app.include_router(analytics_router)
     logging.getLogger("httpx").setLevel(logging.WARNING)
     return app

@@ -1,12 +1,13 @@
 # DataFlow
 
-DataFlow adalah Automated Data Processing Platform. WP-03 mengolah record penjualan WP-02 yang telah divalidasi menjadi data kanonis dengan laporan kualitas dan riwayat eksekusi. Latihan Mini ETL tersedia di [learning/mini_etl](learning/mini_etl/README.md).
+DataFlow adalah Automated Data Processing Platform. WP-04 menambahkan job lokal, scheduler, analytics, export, dan dashboard di atas ingestion dan ETL penjualan. Latihan Mini ETL tersedia di [learning/mini_etl](learning/mini_etl/README.md).
 
 ## Stack dan struktur
 
 - Python 3.12.10, FastAPI, Uvicorn, dan Pydantic Settings.
 - SQLAlchemy 2.x dengan sesi sinkron, Psycopg 3, PostgreSQL, dan Alembic.
 - Pandas dan OpenPyXL untuk workbook, Python Multipart untuk upload, dan HTTPX untuk sumber REST.
+- APScheduler untuk jadwal interval lokal dan Streamlit untuk dashboard yang mengakses API melalui HTTPX.
 - Pytest dan Ruff untuk pengembangan.
 
 | Path | Tanggung jawab |
@@ -17,6 +18,9 @@ DataFlow adalah Automated Data Processing Platform. WP-03 mengolah record penjua
 | `dataflow/database.py` | Engine, probe database, dan metadata SQLAlchemy |
 | `dataflow/ingestion/` | Parser sumber, validasi record, persistence, dan endpoint ingestion |
 | `dataflow/etl/` | Extraction, transformation, quality, persistence, eksekusi, dan endpoint ETL |
+| `dataflow/automation/` | Definisi job, checkpoint stage, retry, dan scheduler lokal |
+| `dataflow/analytics/` | Agregasi per hasil ETL dan export in-memory |
+| `dashboard/` | Dashboard Streamlit dan klien HTTPX |
 | `alembic.ini`, `migrations/` | Konfigurasi dan template migrasi Alembic |
 | `tests/unit/`, `tests/integration/` | Tes lokal dan tes PostgreSQL aktual |
 | `samples/wp02/` | Dataset sintetis CSV, XLSX, dan JSON |
@@ -48,7 +52,7 @@ Variabel lingkungan proses didahulukan dari `.env`. Salin template bila diperluk
 
 Gunakan database lokal `dataflow_dev` dan role login `dataflow_app` sebagai pemilik tanpa atribut admin. Provisioning baru memerlukan persetujuan Project Owner. Batasi akses publik pada database baru. Gunakan passfile libpq lokal yang dilindungi akses pengguna di `%APPDATA%\postgresql\pgpass.conf`, dan atur `DATABASE_URL` seperti template tanpa password di URL.
 
-Setelah database tersedia, aktifkan `DATABASE_URL` di `.env`, lalu terapkan migrasi ke database development DataFlow. Revisi `wp02_0001` membuat tabel ingestion. Revisi `wp03_0001` menambahkan tabel `etl_executions` dan `etl_sales_outcomes`.
+Setelah database tersedia, aktifkan `DATABASE_URL` di `.env`, lalu terapkan migrasi ke database development DataFlow. Setelah ingestion dan ETL, revisi `wp04_0001` menambahkan `automation_jobs`, `pipeline_executions`, dan `pipeline_attempts` dengan referensi ke ingestion dan ETL.
 
 ```powershell
 .\.venv\Scripts\python.exe -m alembic heads
@@ -172,6 +176,66 @@ Invoke-RestMethod "$base/$($result.id)/quality"
 ```
 
 Contoh menghasilkan 7 record ingestion, dengan 6 valid dan 1 ditolak. ETL menghasilkan 3 processed, 1 duplicate, dan 2 conflict. Total quantity `6`, revenue `37.40`, dan produk unik `2`. Acceptance rate `50.00%`, duplicate rate `16.67%`, dan conflict rate `33.33%`.
+
+## Automation
+
+`existing_etl` menjalankan ETL dari ingestion selesai. `rest_etl` mengambil dataset dari nama sumber yang diizinkan, kemudian menjalankan ETL. Orchestrator memanggil service Python secara langsung. Job menyimpan ID ingestion atau nama sumber, bukan URL atau credential.
+
+| Operasi | Endpoint |
+| --- | --- |
+| Membuat dan melihat daftar job | `POST /api/v1/jobs`, `GET /api/v1/jobs` |
+| Detail dan pembaruan job | `GET /api/v1/jobs/{job_id}`, `PATCH /api/v1/jobs/{job_id}` |
+| Menjalankan dan membaca riwayat job | `POST /api/v1/jobs/{job_id}/run`, `GET /api/v1/jobs/{job_id}/executions` |
+| Detail execution dan retry eksplisit | `GET /api/v1/job-executions/{execution_id}`, `POST /api/v1/job-executions/{execution_id}/retry` |
+
+List memakai `offset` dan `limit`. PATCH menerima nama, interval, dan `enabled`. Job disabled tidak dijadwalkan dan masih bisa dipicu manual. Trigger manual menunggu hasil pipeline dan mengembalikan `201` untuk execution baru atau `200` jika melanjutkan execution yang sudah ada. Status terminal pipeline ada pada JSON response. Trigger yang bersamaan mendapat `409 job_in_progress`. Konfigurasi sumber atau interval yang tidak valid mendapat `422`.
+
+Execution dan attempt dimulai pada `running`. Setelah kegagalan sementara, execution masuk `retry_wait` hingga waktu attempt berikutnya. Kondisi terminal memakai `completed` atau `failed`. Default tiga attempt mencakup percobaan awal, dengan delay awal satu detik yang meningkat secara eksponensial hingga batas 30 detik. Timeout, gangguan koneksi tertentu, HTTP `408/429/500/502/503/504` dari sumber, ETL yang sedang berjalan, dan beberapa SQLSTATE sementara dapat dicoba ulang. Dataset, sumber, atau konfigurasi yang tidak valid berhenti sebagai kegagalan permanen.
+
+Checkpoint ingestion dicatat saat ingestion dibuat. ETL yang berhasil ditautkan bersama penyimpanan hasilnya. Retry memanfaatkan ingestion yang sudah selesai. `POST /retry` membuat execution penerus untuk kegagalan sementara, dengan budget baru dan referensi ke execution sebelumnya. Pengulangan permintaan retry yang sama mengembalikan penerus yang sudah dibuat. Keunikan aktif di PostgreSQL dan advisory lock per job mencegah dua trigger menjalankan job yang sama bersamaan.
+
+Setelah interupsi, trigger berikutnya memeriksa checkpoint. ETL yang sudah selesai menutup execution sebagai sukses. Ingestion yang selesai digunakan kembali. Ingestion milik attempt yang masih berstatus processing ditandai gagal, dan attempt dapat diteruskan selama budget masih tersedia. Riwayat sebelumnya tetap dapat dibaca.
+
+### Scheduler lokal
+
+Jalankan scheduler sebagai satu proses terpisah. Startup FastAPI dan unit test tidak memulai scheduler. Definisi enabled dari PostgreSQL dipulihkan pada startup dan diperiksa ulang secara berkala. Proses mengambil advisory lock kepemimpinan sebelum menjadwalkan job.
+
+| Variabel | Default |
+| --- | --- |
+| `AUTOMATION_SCHEDULER_ENABLED` | `false` |
+| `AUTOMATION_MIN_INTERVAL_SECONDS` | `60` |
+| `AUTOMATION_SCHEDULER_REFRESH_SECONDS` | `5` |
+| `AUTOMATION_MAX_ATTEMPTS` | `3` |
+| `AUTOMATION_RETRY_BASE_SECONDS` / `AUTOMATION_RETRY_MAX_SECONDS` | `1` / `30` |
+
+APScheduler memakai UTC, coalescing, satu instance per job, dan grace period 30 detik. Job biasa mulai pada interval berikutnya setelah restart. Riwayat jadwal yang terlewat selama proses mati tidak diputar ulang. Job enabled dengan execution aktif dipulihkan segera. [Referensi AsyncIOScheduler](https://apscheduler.readthedocs.io/en/3.x/modules/schedulers/asyncio.html)
+
+```powershell
+$env:AUTOMATION_SCHEDULER_ENABLED = 'true'
+.\.venv\Scripts\python.exe -m dataflow.automation.scheduler
+```
+
+## Analytics dan export
+
+Setiap permintaan memilih satu ID ETL sukses. Summary memakai metrik kanonis dari ETL dan menampilkan ringkasan ingestion serta ETL. Rata-rata dihitung dari revenue dibagi transaksi kanonis, dibulatkan half-up menjadi dua digit desimal, atau `0.00` untuk dataset kosong. Peringkat produk memakai revenue menurun dengan nama produk sebagai pembanding ketika revenue sama. Kuantitas dan jumlah transaksi dihitung per produk. Timestamp ingestion berfungsi sebagai metadata run.
+
+Di bawah `/api/v1/analytics/{etl_run_id}` tersedia `/summary`, `/products`, `/quality`, dan `/export?format=csv|xlsx`. Export dihasilkan di memori, dengan header `source_record`, `transaction_id`, `product`, `quantity`, `price`, dan `total_amount`. XLSX menyimpan nomor sumber dan kuantitas sebagai angka. Identifier, produk, dan uang adalah sel teks agar nilai desimal dan nol di depan utuh. Field CSV yang berpotensi menjadi formula mendapat awalan apostrof. Untuk mempertahankan nol di depan saat membuka CSV dengan spreadsheet, impor kolom identifier sebagai teks atau pilih XLSX.
+
+## Dashboard dan demo lokal
+
+Jalankan backend FastAPI seperti di atas dan mulai dashboard pada terminal terpisah.
+
+```powershell
+$env:DATAFLOW_DASHBOARD_BACKEND_URL = 'http://127.0.0.1:8000'
+.\.venv\Scripts\python.exe -m streamlit run dashboard/app.py --server.address 127.0.0.1 --server.port 8501
+```
+
+Dashboard memakai HTTPX ke URL backend loopback yang ditetapkan operator. Buka `http://127.0.0.1:8501`.
+
+1. Di **Data Ingestion**, unggah [dataset sintetis WP-03](samples/wp03/sales.csv), lalu pilih **Jalankan ETL** setelah ingestion selesai.
+2. Di **Overview**, pilih execution itu. Sampel menghasilkan pendapatan `37.40`, kuantitas `6`, 3 transaksi, 2 produk, dan rata-rata `12.47`. **Data Quality** menampilkan 3 processed, 1 duplicate, 2 conflict, serta 1 ingestion reject.
+3. Di **Automation**, buat job ETL dari ingestion yang sama atau pilih nama REST lokal yang telah dikonfigurasi. Jalankan manual, atau aktifkan jadwal dan mulai scheduler. Buka riwayat untuk melihat attempt dan menjalankan retry yang memenuhi syarat.
+4. Di **Reports**, periksa record kanonis dan agregasi produk, lalu siapkan serta unduh CSV atau XLSX.
 
 ## Tes dan lint
 

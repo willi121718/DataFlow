@@ -13,11 +13,14 @@ NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
 
 
 class DatasetError(Exception):
-    def __init__(self, code: str, detail: str, status: int = 422) -> None:
+    def __init__(
+        self, code: str, detail: str, status: int = 422, *, retryable: bool = False
+    ) -> None:
         super().__init__(detail)
         self.code = code
         self.detail = detail
         self.status = status
+        self.retryable = retryable
 
 
 @dataclass(frozen=True)

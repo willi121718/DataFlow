@@ -9,6 +9,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 from starlette.concurrency import run_in_threadpool
 
+from dataflow.database import transient_database_error
+
 from .models import Dataset, IngestionRun, RejectedRecord, ValidatedRecord
 from .records import DatasetError, SourceRecord, ValidationResult, validate_records
 
@@ -37,7 +39,12 @@ class RunView(BaseModel):
         return value.astimezone(UTC) if value is not None else None
 
 
-def start_run(sessions: sessionmaker[Session], source: SourceType, name: str | None) -> UUID:
+def start_run(
+    sessions: sessionmaker[Session],
+    source: SourceType,
+    name: str | None,
+    on_start: Callable[[Session, UUID], None] | None = None,
+) -> UUID:
     run_id = uuid4()
     with sessions.begin() as session:
         session.add(
@@ -49,11 +56,14 @@ def start_run(sessions: sessionmaker[Session], source: SourceType, name: str | N
                 rejected_records=0,
             )
         )
+        if on_start is not None:
+            session.flush()
+            on_start(session, run_id)
     return run_id
 
 
 def get_processing_run(session: Session, run_id: UUID) -> IngestionRun:
-    run = session.get(IngestionRun, run_id)
+    run = session.get(IngestionRun, run_id, with_for_update={"of": IngestionRun})
     if run is None or run.status != "processing":
         raise RuntimeError("Expected an ingestion run in processing state.")
     return run
@@ -86,13 +96,25 @@ def save_result(sessions: sessionmaker[Session], run_id: UUID, result: Validatio
         return RunView.model_validate(run)
 
 
-def save_failure(sessions: sessionmaker[Session], run_id: UUID, failure: DatasetError) -> RunView:
+def mark_failed(session: Session, run_id: UUID, failure: DatasetError) -> IngestionRun:
+    run = get_processing_run(session, run_id)
+    run.status = "failed"
+    run.error_code = failure.code
+    run.error_detail = failure.detail
+    run.finished_at = datetime.now(UTC)
+    return run
+
+
+def save_failure(
+    sessions: sessionmaker[Session],
+    run_id: UUID,
+    failure: DatasetError,
+    on_failure: Callable[[Session, DatasetError], None] | None = None,
+) -> RunView:
     with sessions.begin() as session:
-        run = get_processing_run(session, run_id)
-        run.status = "failed"
-        run.error_code = failure.code
-        run.error_detail = failure.detail
-        run.finished_at = datetime.now(UTC)
+        run = mark_failed(session, run_id, failure)
+        if on_failure is not None:
+            on_failure(session, failure)
         return RunView.model_validate(run)
 
 
@@ -101,20 +123,28 @@ async def ingest(
     source: SourceType,
     load: Callable[[], Awaitable[list[SourceRecord]]],
     name: str | None = None,
+    *,
+    on_start: Callable[[Session, UUID], None] | None = None,
+    on_failure: Callable[[Session, DatasetError], None] | None = None,
 ) -> tuple[RunView, int]:
-    run_id = await run_in_threadpool(start_run, sessions, source, name)
+    run_id = await run_in_threadpool(start_run, sessions, source, name, on_start)
     try:
         records = await load()
         result = await run_in_threadpool(validate_records, records)
         return await run_in_threadpool(save_result, sessions, run_id, result), 201
     except DatasetError as error:
         failure = error
-    except SQLAlchemyError:
+    except SQLAlchemyError as error:
         logger.error("Could not persist ingestion results", extra={"ingestion_id": str(run_id)})
         failure = DatasetError(
-            "persistence_failed", "The ingestion results could not be saved.", 500
+            "persistence_failed",
+            "The ingestion results could not be saved.",
+            500,
+            retryable=transient_database_error(error),
         )
     except Exception:
         logger.error("Ingestion processing failed", extra={"ingestion_id": str(run_id)})
         failure = DatasetError("ingestion_failed", "The ingestion could not be processed.", 500)
-    return await run_in_threadpool(save_failure, sessions, run_id, failure), failure.status
+    return await run_in_threadpool(
+        save_failure, sessions, run_id, failure, on_failure
+    ), failure.status

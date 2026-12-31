@@ -1,4 +1,5 @@
 import logging
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Literal
 from uuid import UUID, uuid4
@@ -44,7 +45,12 @@ class ExecutionView(BaseModel):
         return value.astimezone(UTC) if value is not None else None
 
 
-def execute_run(sessions: sessionmaker[Session], ingestion_id: UUID) -> tuple[ExecutionView, bool]:
+def execute_run(
+    sessions: sessionmaker[Session],
+    ingestion_id: UUID,
+    *,
+    on_finish: Callable[[Session, ETLExecution, Exception | None], None] | None = None,
+) -> tuple[ExecutionView, bool]:
     with sessions.begin() as session:
         key = func.hashtextextended(f"dataflow:etl:{ingestion_id}:{RULES_VERSION}", 0)
         if not session.scalar(select(func.pg_try_advisory_xact_lock(key))):
@@ -64,6 +70,8 @@ def execute_run(sessions: sessionmaker[Session], ingestion_id: UUID) -> tuple[Ex
             )
         )
         if existing is not None:
+            if on_finish is not None:
+                on_finish(session, existing, None)
             return ExecutionView.model_validate(existing), False
 
         run = ETLExecution(
@@ -71,6 +79,7 @@ def execute_run(sessions: sessionmaker[Session], ingestion_id: UUID) -> tuple[Ex
         )
         session.add(run)
         session.flush()
+        failure = None
         try:
             with session.begin_nested():
                 outcomes = transform(extract_sales(session, ingestion_id))
@@ -84,11 +93,15 @@ def execute_run(sessions: sessionmaker[Session], ingestion_id: UUID) -> tuple[Ex
                 run.quality = quality.model_dump(mode="json")
                 run.status = "completed"
                 run.finished_at = datetime.now(UTC)
-        except Exception:
+        except Exception as error:
+            failure = error
             logger.error("ETL processing failed", extra={"etl_run_id": str(run.id)})
             run.quality = None
             run.status = "failed"
             run.error_code = "etl_processing_failed"
             run.error_detail = "ETL processing failed. The ingestion may be retried."
             run.finished_at = datetime.now(UTC)
+        if on_finish is not None:
+            session.flush()
+            on_finish(session, run, failure)
         return ExecutionView.model_validate(run), True
