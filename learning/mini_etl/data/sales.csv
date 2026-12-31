@@ -1,0 +1,17 @@
+transaction_id,product,quantity,price
+" TX-001 "," Kopi   Bubuk "," 2 "," 12.50 "
+TX-002,Teh,3,4.10
+TX-001,Kopi Bubuk,02,12.500
+TX-001,Kopi Bubuk,3,12.50
+TX-003,,1,5.00
+TX-004,Roti,dua,5.00
+TX-005,Roti,0,5.00
+TX-006,Susu,1,abc
+TX-007,Susu,1,-2.00
+,Air,1,2.00
+TX-008,Air,1,
+TX-009,Gula,1,NaN
+TX-003,"Roti, gandum",1,2.25
+TX-010,Biskuit,,4.00
+TX-011,Madu,1,0.10
+TX-012,Permen,3,0.10

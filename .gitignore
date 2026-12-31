@@ -1,0 +1,42 @@
+# Virtual environments and local settings
+.venv/
+venv/
+.env
+.env.*
+.envrc
+
+# Credentials and private keys
+credentials/
+credentials.*
+secrets/
+secrets.*
+.aws/
+.netrc
+_netrc
+.pypirc
+*.key
+*.pem
+*.p12
+*.pfx
+
+# Python caches and build output
+__pycache__/
+*.py[cod]
+.mypy_cache/
+.ruff_cache/
+build/
+dist/
+*.egg-info/
+
+# Testing and coverage output
+.pytest_cache/
+.tox/
+.nox/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+junit.xml
+
+# Generated Mini ETL reports
+/learning/mini_etl/output/
