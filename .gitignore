@@ -3,6 +3,7 @@
 venv/
 .env
 .env.*
+!/.env.example
 .envrc
 
 # Credentials and private keys
@@ -14,6 +15,8 @@ secrets.*
 .netrc
 _netrc
 .pypirc
+.pgpass
+pgpass.conf
 *.key
 *.pem
 *.p12
