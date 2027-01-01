@@ -207,10 +207,12 @@ PostgreSQL integration tests use the dedicated local DataFlow role and create is
 | A job does not run on schedule | Check that scheduling and the job are enabled, the scheduler process is running, and the next interval has elapsed. |
 | A configured REST source is rejected | Check the named allowlist entry. Keep loopback source access off unless you control the local source. |
 
-## Security, limitations, and license
+## Security and limitations
 
 DataFlow is a local-first portfolio application intended for loopback use. Authentication and authorization are not implemented, so it is not intended for public internet deployment. Keep PostgreSQL credentials in a passfile and local environment files outside Git. The backend and dashboard bind to loopback by default, and the dashboard only accepts a loopback backend URL. REST jobs refer to operator-configured aliases. Public REST URLs must use HTTPS and an allowed IPv4 literal. The REST client rejects redirects and URLs with embedded credentials, queries, or fragments.
 
 Analytics does not combine revenue across runs. The sales data has no transaction date for time-series analysis. The scheduler is a single-instance local process. The application does not provide distributed workers, global deduplication, or public access control. All bundled sales datasets are synthetic.
 
-Public publication and license selection are pending Project Owner approval. See the [v1.0.0 release notes](CHANGELOG.md).
+## License
+
+DataFlow is licensed under the [MIT License](LICENSE). See the [changelog](CHANGELOG.md) for release notes.
