@@ -1,6 +1,6 @@
 # Changelog
 
-## v1.0.0 ? Unreleased
+## v1.0.0 - 2027-01-02
 
 ### Added
 
@@ -18,5 +18,3 @@
 - Local loopback use only. Authentication and authorization are not implemented.
 - Deduplication is scoped to an ingestion run and analytics to a successful ETL execution.
 - One local scheduler process with no distributed workers or catch-up replay.
-- Linux runtime verification is pending an actual GitHub Actions run.
-- Public publication and license selection await Project Owner approval.

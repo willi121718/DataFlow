@@ -1,5 +1,7 @@
 # DataFlow
 
+[![DataFlow checks](https://github.com/willi121718/DataFlow/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/willi121718/DataFlow/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush)
+
 DataFlow is a local-first sales data processing platform. It ingests synthetic sales records from CSV, Excel, or an operator-configured REST source, validates each row, and turns a successful ETL run into analytics and downloadable reports.
 
 Sales feeds can disagree about the same transaction, contain malformed fields, or arrive in different formats. DataFlow keeps source lineage and separates processed, duplicate, conflicting, and rejected records so an operator can reconcile each run.
